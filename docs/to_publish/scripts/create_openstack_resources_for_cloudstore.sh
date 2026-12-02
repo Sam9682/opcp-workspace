@@ -24,7 +24,7 @@ openstack project create --domain keycloak "$PROJECT_NAME"
 # VCF-MGT Network and Subnet
 echo "Creating VCF-MGT network and subnet..."
 openstack network create --project "$PROJECT_NAME" --provider-network-type vlan --provider-physical-network physnet1 --provider-segment 801 "$VCF_MGT_NETWORK_NAME"
-openstack subnet create --network "$VCF_MGT_NETWORK_NAME" --subnet-range 172.18.2.0/22 --allocation-pool start=172.18.3.2,end=172.18.3.254 --gateway 172.18.3.1 "$VCF_MGT_NETWORK_NAME"-subnet
+openstack subnet create --network "$VCF_MGT_NETWORK_NAME" --subnet-range 172.18.20.0/22 --allocation-pool start=172.18.22.1,end=172.18.23.250 --gateway 172.18.20.1 "$VCF_MGT_NETWORK_NAME"-subnet
 
 # CLOUDSTORE Network and Subnet
 echo "Creating CLOUDSTORE network and subnet..."

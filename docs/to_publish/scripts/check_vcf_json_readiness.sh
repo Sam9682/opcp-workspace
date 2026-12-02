@@ -12,7 +12,8 @@
 #   5. OpenStack (read-only commands):
 #        - customer_network_name and external_network_id exist
 #        - VCF-MGT: vcf_mgmt_network_name exists, its VLAN = vcf_mgmt_network_vlan_id,
-#          vcf_mgmt_subnet_name exists on that network
+#          vcf_mgmt_subnet_name exists on that network, vcf_mgmt_dhcp_ip is the
+#          first IP of its allocation_pools
 #        - overlay / vmotion / vsan: <x>_network_id exists, its VLAN = <x>_vlan_id,
 #          <x>_subnet_id exists, belongs to <x>_network_id, CIDR = <x>_subnet_range
 #        - flavor_name exists
@@ -301,6 +302,34 @@ check_network_by_name() {
   ok "$label: network '$name' exists ($(echo "$NET_JSON" | jq -r '.id'))"
 }
 
+# check_mgmt_dhcp_ip <subnet id> <subnet name>
+# vcf_mgmt_dhcp_ip must be the first IP of the subnet allocation_pools
+# (lowest pool start when there are several pools).
+check_mgmt_dhcp_ip() {
+  local sid="$1" sname="$2" sd first exp
+  exp="$(get vcf_mgmt_dhcp_ip)"
+  if ! sd="$(openstack subnet show "$sid" -f json 2>/dev/null)"; then
+    ko "vcf_mgmt_dhcp_ip: cannot read subnet '$sname', allocation_pools not verified"
+    return
+  fi
+  # allocation_pools is a list of {start,end} objects, or a "start-end[,...]"
+  # string with older clients: normalise to the list of pool start IPs.
+  first="$(echo "$sd" | jq -r '
+      .allocation_pools
+      | if type == "array" then .[] | (if type == "object" then .start else tostring | split("-")[0] end)
+        elif type == "string" then split(",")[] | split("-")[0]
+        else empty end
+      | gsub("\\s"; "")' \
+    | grep . | sort -t. -k1,1n -k2,2n -k3,3n -k4,4n | head -n1)"
+  if [ -z "$first" ]; then
+    ko "vcf_mgmt_dhcp_ip: subnet '$sname' has no allocation_pools"
+  elif [ "$exp" = "$first" ]; then
+    ok "vcf_mgmt_dhcp_ip: $exp is the first IP of '$sname' allocation_pools"
+  else
+    ko "vcf_mgmt_dhcp_ip: JSON says '$exp' but the first IP of '$sname' allocation_pools is $first"
+  fi
+}
+
 # --- Customer (CLOUDSTORE) and external networks
 echo "  -- customer / external networks"
 check_network_by_name "customer_network_name" "$(get customer_network_name)"
@@ -315,10 +344,12 @@ if check_network_by_name "vcf_mgmt_network_name" "$(get vcf_mgmt_network_name)";
   if [ -z "$sname" ]; then
     ko "vcf_mgmt_subnet_name: no subnet name in JSON"
   else
-    n="$(openstack subnet list --network "$mgmt_nid" --name "$sname" -f json 2>/dev/null | jq 'length')"
+    subnets="$(openstack subnet list --network "$mgmt_nid" --name "$sname" -f json 2>/dev/null || echo '[]')"
+    n="$(echo "$subnets" | jq 'length')"
     case "${n:-0}" in
       0) ko "vcf_mgmt_subnet_name: subnet '$sname' not found on network '$(get vcf_mgmt_network_name)'" ;;
-      1) ok "vcf_mgmt_subnet_name: subnet '$sname' exists on network '$(get vcf_mgmt_network_name)'" ;;
+      1) ok "vcf_mgmt_subnet_name: subnet '$sname' exists on network '$(get vcf_mgmt_network_name)'"
+         check_mgmt_dhcp_ip "$(echo "$subnets" | jq -r '.[0].ID')" "$sname" ;;
       *) ko "vcf_mgmt_subnet_name: $n subnets named '$sname' on the network, ambiguous" ;;
     esac
   fi
