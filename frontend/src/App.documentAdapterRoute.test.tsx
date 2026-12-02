@@ -28,7 +28,7 @@
  * Validates: Requirements 1.1, 1.2, 1.3
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { render, screen, cleanup, waitFor } from '@testing-library/react';
+import { render, screen, cleanup, waitFor, fireEvent } from '@testing-library/react';
 import App from './App';
 
 // DocumentAdapterPage fetches on mount via documentService.listDocuments() and
@@ -103,20 +103,39 @@ afterEach(() => {
 // linking to /document-adapter. (Requirement 1.1)
 // ---------------------------------------------------------------------------
 describe('Document Adapter nav presence (Requirement 1.1)', () => {
-  it('renders the Document Adapter nav item linking to /document-adapter for a member', () => {
+  it('renders the Document Adapter item, under the Documents menu, linking to /document-adapter for a member', () => {
     signInAsMember();
     setLanguage('en');
     goto('/');
 
     render(<App />);
 
-    // The nav renders the Document Adapter item (desktop + mobile), each with
-    // the nav.documentAdapter label pointing to /document-adapter.
-    const links = screen.getAllByRole('link', { name: 'Document Adapter' });
-    expect(links.length).toBeGreaterThan(0);
-    for (const link of links) {
-      expect(link).toHaveAttribute('href', '/document-adapter');
+    // "Documents" is a dropdown: hovering it reveals its sub-entries
+    // (Documents Lib, Document Adapter, Build Archi Doc).
+    fireEvent.mouseEnter(screen.getByText('Documents').closest('div')!);
+
+    const expected: Array<[string, string]> = [
+      ['Documents Lib', '/documents'],
+      ['Document Adapter', '/document-adapter'],
+      ['Build Archi Doc', '/build-archi-doc'],
+    ];
+    for (const [name, href] of expected) {
+      const links = screen.getAllByRole('link', { name });
+      expect(links.length).toBeGreaterThan(0);
+      for (const link of links) {
+        expect(link).toHaveAttribute('href', href);
+      }
     }
+  });
+
+  it('redirects an unauthenticated visitor at /build-archi-doc to /login', async () => {
+    setLanguage('en');
+    goto('/build-archi-doc');
+
+    render(<App />);
+
+    await waitFor(() => expect(window.location.pathname).toBe('/login'));
+    expect(mockedGetProviders).not.toHaveBeenCalled();
   });
 });
 

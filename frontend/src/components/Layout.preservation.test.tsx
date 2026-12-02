@@ -25,7 +25,7 @@
  * Validates: Requirements 3.1, 3.2, 3.3, 3.4, 3.5
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { render, screen, within, cleanup } from '@testing-library/react';
+import { render, screen, within, cleanup, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import fc from 'fast-check';
@@ -141,6 +141,7 @@ const OBSERVED_LABELS: Record<Lang, Record<string, string>> = {
     'nav.events': 'Événements',
     'nav.events.manage': 'Gérer les événements',
     'nav.documents': 'Documents',
+    'nav.documentsLib': 'Bibliothèque de documents',
     'nav.oracle': 'Oracle IA',
     'nav.prerequisites': 'OPCP installations',
     'nav.users': 'Utilisateurs',
@@ -154,6 +155,7 @@ const OBSERVED_LABELS: Record<Lang, Record<string, string>> = {
     'nav.events': 'Events',
     'nav.events.manage': 'Manage events',
     'nav.documents': 'Documents',
+    'nav.documentsLib': 'Documents Lib',
     'nav.oracle': 'AI Oracle',
     'nav.prerequisites': 'OPCP installations',
     'nav.users': 'Users',
@@ -260,7 +262,9 @@ describe('Preservation — desktop nav items, routes, and gating render as obser
           expect(events.length).toBeGreaterThan(0);
           expect(events[0]).toHaveAttribute('href', '/events');
 
-          const documents = screen.getAllByRole('link', { name: L['nav.documents'] });
+          // Documents is a dropdown: hovering it reveals "Documents Lib" -> /documents.
+          fireEvent.mouseEnter(screen.getByText(L['nav.documents']).closest('div')!);
+          const documents = screen.getAllByRole('link', { name: L['nav.documentsLib'] });
           expect(documents[0]).toHaveAttribute('href', '/documents');
 
           const oracle = screen.getAllByRole('link', { name: L['nav.oracle'] });
@@ -361,7 +365,7 @@ describe('Preservation — mobile nav entries and gating render as observed', ()
       expect(events).not.toBeNull();
       expect(events).toHaveAttribute('href', '/events');
 
-      const documents = linkByText(container, L['nav.documents']);
+      const documents = linkByText(container, L['nav.documentsLib']);
       expect(documents).not.toBeNull();
       expect(documents).toHaveAttribute('href', '/documents');
 

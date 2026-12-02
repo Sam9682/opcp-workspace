@@ -549,6 +549,41 @@ export const fr: TranslationDictionary = {
   'page.documentAdapter.download.docx': 'Télécharger en Word',
   'page.documentAdapter.error.adapt': 'Échec de la génération. Veuillez réessayer.',
   'page.documentAdapter.error.download': 'Échec du téléchargement. Veuillez réessayer.',
+
+  // ---- Documents menu ----
+  'nav.documentsLib': 'Bibliothèque de documents',
+  'nav.buildArchiDoc': 'Build Archi Doc',
+
+  // ---- Build Archi Doc page ----
+  'page.buildArchiDoc.title': 'Build Archi Doc',
+  'page.buildArchiDoc.intro':
+    "Générez le document d'architecture VCF sur OPCP à partir d'un fichier de votre poste : avec le script build-architecture-document.sh ou avec une IA agentique qui met à jour le modèle « OPCP - CloudStore VCF parameters ».",
+  'page.buildArchiDoc.section.mode': 'Méthode de génération',
+  'page.buildArchiDoc.mode.script': 'Script build-architecture-document.sh',
+  'page.buildArchiDoc.mode.script.help':
+    "Rendu du document d'architecture (.docx) à partir du modèle générique, avec les valeurs du fichier de paramètres ou du résultat collecté sur la plateforme.",
+  'page.buildArchiDoc.mode.ai': 'IA agentique',
+  'page.buildArchiDoc.mode.ai.help':
+    "L'IA met à jour le modèle « OPCP - CloudStore VCF parameters » (.odt) avec les valeurs du fichier sélectionné.",
+  'page.buildArchiDoc.section.file': 'Fichier source',
+  'page.buildArchiDoc.file.help.script':
+    'Sélectionnez un parameters.json (rendu sans données plateforme) ou le résultat .tar.gz produit par « build-architecture-document.sh --collect » sur le contrôleur OPCP (rendu complet).',
+  'page.buildArchiDoc.file.help.ai':
+    'Sélectionnez un fichier contenant les valeurs de déploiement : parameters.json, résultat .tar.gz, ou un document (PDF, Word, ODT, texte). Les mots de passe sont masqués avant envoi à l\'IA.',
+  'page.buildArchiDoc.file.invalidType': 'Type de fichier non accepté. Formats acceptés :',
+  'page.buildArchiDoc.file.required': 'Veuillez sélectionner un fichier.',
+  'page.buildArchiDoc.section.ai': 'IA et instructions',
+  'page.buildArchiDoc.instructions.label': 'Instructions complémentaires (optionnel)',
+  'page.buildArchiDoc.instructions.placeholder': 'Ex : Passer la version à 0.4. Rédiger les notes de revue en français…',
+  'page.buildArchiDoc.running.script': 'Exécution du script en cours…',
+  'page.buildArchiDoc.running.ai': "Mise à jour du modèle par l'IA en cours…",
+  'page.buildArchiDoc.script.success': "Document d'architecture généré.",
+  'page.buildArchiDoc.script.partial':
+    'Document généré avec des erreurs ou données manquantes : vérifiez les lignes [FAIL] / [WARN] du journal avant diffusion.',
+  'page.buildArchiDoc.script.failed': "Le document n'a pas été généré : voir le journal du script.",
+  'page.buildArchiDoc.script.log': 'Journal du script',
+  'page.buildArchiDoc.error.generate': 'Échec de la génération.',
+  'page.buildArchiDoc.error.download': 'Échec du téléchargement. Veuillez réessayer.',
 };
 
 /** English UI_String text. */
@@ -1069,6 +1104,41 @@ export const en: TranslationDictionary = {
   'page.documentAdapter.download.docx': 'Download as Word',
   'page.documentAdapter.error.adapt': 'Generation failed. Please try again.',
   'page.documentAdapter.error.download': 'Download failed. Please try again.',
+
+  // ---- Documents menu ----
+  'nav.documentsLib': 'Documents Lib',
+  'nav.buildArchiDoc': 'Build Archi Doc',
+
+  // ---- Build Archi Doc page ----
+  'page.buildArchiDoc.title': 'Build Archi Doc',
+  'page.buildArchiDoc.intro':
+    'Generate the VCF on OPCP architecture document from a file on your computer: with the build-architecture-document.sh script, or with an agentic AI that updates the "OPCP - CloudStore VCF parameters" template.',
+  'page.buildArchiDoc.section.mode': 'Generation method',
+  'page.buildArchiDoc.mode.script': 'build-architecture-document.sh script',
+  'page.buildArchiDoc.mode.script.help':
+    'Renders the architecture document (.docx) from the generic template, with the values of the parameters file or of the result collected on the platform.',
+  'page.buildArchiDoc.mode.ai': 'Agentic AI',
+  'page.buildArchiDoc.mode.ai.help':
+    'The AI updates the "OPCP - CloudStore VCF parameters" template (.odt) with the values of the selected file.',
+  'page.buildArchiDoc.section.file': 'Source file',
+  'page.buildArchiDoc.file.help.script':
+    'Select a parameters.json (rendered without platform data) or the .tar.gz result produced by "build-architecture-document.sh --collect" on the OPCP controller (full rendering).',
+  'page.buildArchiDoc.file.help.ai':
+    'Select a file with the deployment values: parameters.json, .tar.gz result, or a document (PDF, Word, ODT, text). Passwords are masked before being sent to the AI.',
+  'page.buildArchiDoc.file.invalidType': 'File type not accepted. Accepted formats:',
+  'page.buildArchiDoc.file.required': 'Please select a file.',
+  'page.buildArchiDoc.section.ai': 'AI & instructions',
+  'page.buildArchiDoc.instructions.label': 'Additional instructions (optional)',
+  'page.buildArchiDoc.instructions.placeholder': 'E.g. Bump the version to 0.4. Write the review notes in French…',
+  'page.buildArchiDoc.running.script': 'Running the script…',
+  'page.buildArchiDoc.running.ai': 'The AI is updating the template…',
+  'page.buildArchiDoc.script.success': 'Architecture document generated.',
+  'page.buildArchiDoc.script.partial':
+    'Document generated with errors or missing data: check the [FAIL] / [WARN] lines of the log before delivery.',
+  'page.buildArchiDoc.script.failed': 'The document was not generated: see the script log.',
+  'page.buildArchiDoc.script.log': 'Script log',
+  'page.buildArchiDoc.error.generate': 'Generation failed.',
+  'page.buildArchiDoc.error.download': 'Download failed. Please try again.',
 };
 
 /** All Translation_Dictionaries keyed by Supported_Language. */

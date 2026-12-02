@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom';
 import { authService } from '../services/authService';
 import type { CurrentUser } from '../services/authService';
 import { PREREQ_NAV_ITEMS } from './prerequisites/types';
+import { DOCUMENTS_NAV_ITEMS } from './documentsNav';
 import { useTranslation } from '../hooks/useLanguage';
 import { withBase } from '../utils/basePath';
 
@@ -45,6 +46,7 @@ export const Layout = ({ children }: LayoutProps) => {
   const [showEventsMenu, setShowEventsMenu] = useState(false);
   const [showTasksMenu, setShowTasksMenu] = useState(false);
   const [showPrereqMenu, setShowPrereqMenu] = useState(false);
+  const [showDocumentsMenu, setShowDocumentsMenu] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const handleLogout = async () => {
@@ -99,12 +101,25 @@ export const Layout = ({ children }: LayoutProps) => {
                       </div>
                     )}
                   </div>
-                  <Link to="/documents" className="px-3 py-1.5 text-sm font-medium text-white/90 hover:text-white hover:bg-white/10 rounded transition-colors hover:no-underline">
-                    {t('nav.documents')}
-                  </Link>
-                  <Link to="/document-adapter" className="px-3 py-1.5 text-sm font-medium text-white/90 hover:text-white hover:bg-white/10 rounded transition-colors hover:no-underline">
-                    {t('nav.documentAdapter')}
-                  </Link>
+                  <div className="relative" onMouseEnter={() => setShowDocumentsMenu(true)} onMouseLeave={() => setShowDocumentsMenu(false)}>
+                    <span className="px-3 py-1.5 text-sm font-medium text-white/90 hover:text-white hover:bg-white/10 rounded transition-colors cursor-pointer">
+                      {t('nav.documents')} <span className="ml-0.5 text-xs">▾</span>
+                    </span>
+                    {showDocumentsMenu && (
+                      <div className="absolute top-full left-0 mt-1 w-56 bg-white rounded shadow-lg border border-gray-200 py-1 z-50">
+                        {DOCUMENTS_NAV_ITEMS.map((item) => (
+                          <Link
+                            key={item.route}
+                            to={item.route}
+                            onClick={() => setShowDocumentsMenu(false)}
+                            className="block px-4 py-2 text-sm text-gray-700 hover:bg-gray-50 hover:no-underline"
+                          >
+                            {t(item.labelKey)}
+                          </Link>
+                        ))}
+                      </div>
+                    )}
+                  </div>
                   <Link to="/oracle" className="px-3 py-1.5 text-sm font-medium text-white/90 hover:text-white hover:bg-white/10 rounded transition-colors hover:no-underline">
                     {t('nav.oracle')}
                   </Link>
@@ -247,12 +262,17 @@ export const Layout = ({ children }: LayoutProps) => {
                     {t('nav.tasks.manage')}
                   </Link>
                 )}
-                <Link to="/documents" onClick={() => setMobileMenuOpen(false)} className="block px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 rounded hover:no-underline">
-                  {t('nav.documents')}
-                </Link>
-                <Link to="/document-adapter" onClick={() => setMobileMenuOpen(false)} className="block px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 rounded hover:no-underline">
-                  {t('nav.documentAdapter')}
-                </Link>
+                <div className="px-3 py-2 text-sm font-medium text-gray-700">{t('nav.documents')}</div>
+                {DOCUMENTS_NAV_ITEMS.map((item) => (
+                  <Link
+                    key={item.route}
+                    to={item.route}
+                    onClick={() => setMobileMenuOpen(false)}
+                    className="block px-3 py-2 pl-6 text-sm text-gray-600 hover:bg-gray-50 rounded hover:no-underline"
+                  >
+                    {t(item.labelKey)}
+                  </Link>
+                ))}
                 <Link to="/oracle" onClick={() => setMobileMenuOpen(false)} className="block px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 rounded hover:no-underline">
                   {t('nav.oracle')}
                 </Link>

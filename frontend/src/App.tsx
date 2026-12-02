@@ -19,6 +19,7 @@ import { InstallationListPage } from './components/prerequisites/InstallationLis
 import { InstallationPrereqPage } from './pages/InstallationPrereqPage';
 import { DocumentsPage } from './pages/DocumentsPage';
 import { DocumentAdapterPage } from './pages/DocumentAdapterPage';
+import { BuildArchiDocPage } from './pages/BuildArchiDocPage';
 import { EventsPage } from './pages/EventsPage';
 import { TasksPage } from './pages/TasksPage';
 import { SecurityPage } from './pages/SecurityPage';
@@ -141,6 +142,14 @@ function App() {
                   element={
                     <ProtectedRoute>
                       <DocumentAdapterPage />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="/build-archi-doc"
+                  element={
+                    <ProtectedRoute>
+                      <BuildArchiDocPage />
                     </ProtectedRoute>
                   }
                 />
