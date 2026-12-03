@@ -155,7 +155,7 @@ const OBSERVED_LABELS: Record<Lang, Record<string, string>> = {
     'nav.events': 'Events',
     'nav.events.manage': 'Manage events',
     'nav.documents': 'Documents',
-    'nav.documentsLib': 'Documents Lib',
+    'nav.documentsLib': 'Document Library',
     'nav.oracle': 'AI Oracle',
     'nav.prerequisites': 'OPCP installations',
     'nav.users': 'Users',
@@ -262,7 +262,7 @@ describe('Preservation — desktop nav items, routes, and gating render as obser
           expect(events.length).toBeGreaterThan(0);
           expect(events[0]).toHaveAttribute('href', '/events');
 
-          // Documents is a dropdown: hovering it reveals "Documents Lib" -> /documents.
+          // Documents is a dropdown: hovering it reveals "Document Library" -> /documents.
           fireEvent.mouseEnter(screen.getByText(L['nav.documents']).closest('div')!);
           const documents = screen.getAllByRole('link', { name: L['nav.documentsLib'] });
           expect(documents[0]).toHaveAttribute('href', '/documents');

@@ -111,13 +111,13 @@ describe('Document Adapter nav presence (Requirement 1.1)', () => {
     render(<App />);
 
     // "Documents" is a dropdown: hovering it reveals its sub-entries
-    // (Documents Lib, Document Adapter, Build Archi Doc).
+    // (Document Library, Document Adapter, Build Architecture Document).
     fireEvent.mouseEnter(screen.getByText('Documents').closest('div')!);
 
     const expected: Array<[string, string]> = [
-      ['Documents Lib', '/documents'],
+      ['Document Library', '/documents'],
       ['Document Adapter', '/document-adapter'],
-      ['Build Archi Doc', '/build-archi-doc'],
+      ['Build Architecture Document', '/build-archi-doc'],
     ];
     for (const [name, href] of expected) {
       const links = screen.getAllByRole('link', { name });

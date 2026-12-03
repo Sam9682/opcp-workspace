@@ -2,34 +2,21 @@ import api from './api';
 import type { AIProviderId } from './oracleService';
 
 /**
- * Build Archi Doc service client (`/api/archi-doc/*`).
- *
- * - script mode: run build-architecture-document.sh on a parameters.json or a
- *   collected result .tar.gz, then download the generated .docx.
- * - ai mode: update the CloudStore VCF parameters template (.odt) with the
- *   values of the uploaded file, then export the result as PDF/Word.
+ * Build Architecture Document service client (`/api/archi-doc/*`): the
+ * agentic AI updates the CloudStore VCF parameters template (.odt) with the
+ * values of the uploaded file, then the result is exported as PDF/Word.
  */
 
-export type ArchiDocMode = 'script' | 'ai';
 export type ArchiDocExportFormat = 'pdf' | 'docx';
 
-/** Accepted file extensions per mode (mirrors the backend). */
-export const ARCHI_DOC_EXTENSIONS: Record<ArchiDocMode, readonly string[]> = {
-  script: ['.json', '.tar.gz', '.tgz'],
-  ai: ['.json', '.tar.gz', '.tgz', '.txt', '.md', '.yaml', '.yml', '.csv', '.log', '.pdf', '.docx', '.odt'],
-};
+/** Accepted file extensions (mirrors AI_EXTENSIONS in the backend). */
+export const ARCHI_DOC_EXTENSIONS: readonly string[] = [
+  '.json', '.tar.gz', '.tgz', '.txt', '.md', '.yaml', '.yml', '.csv', '.log', '.pdf', '.docx', '.odt',
+];
 
-export function isAcceptedArchiDocFile(name: string, mode: ArchiDocMode): boolean {
+export function isAcceptedArchiDocFile(name: string): boolean {
   const lower = name.toLowerCase();
-  return ARCHI_DOC_EXTENSIONS[mode].some((ext) => lower.endsWith(ext));
-}
-
-export interface ScriptBuildResponse {
-  success: boolean;
-  exit_code: number;
-  log: string;
-  job_id: string | null;
-  output_filename: string | null;
+  return ARCHI_DOC_EXTENSIONS.some((ext) => lower.endsWith(ext));
 }
 
 export interface AIBuildResponse {
@@ -82,21 +69,6 @@ export async function extractArchiDocError(err: unknown): Promise<string | undef
 }
 
 export const archiDocService = {
-  async buildWithScript(file: File): Promise<ScriptBuildResponse> {
-    const form = new FormData();
-    form.append('file', file);
-    const response = await api.post<ScriptBuildResponse>('/archi-doc/script', form);
-    return response.data;
-  },
-
-  async downloadScriptOutput(jobId: string, fallbackName: string): Promise<void> {
-    const response = await api.get(`/archi-doc/script/${encodeURIComponent(jobId)}`, { responseType: 'blob' });
-    const disposition =
-      (response.headers?.['content-disposition'] as string | undefined) ??
-      (response.headers?.['Content-Disposition'] as string | undefined);
-    saveBlob(response.data as Blob, filenameFromDisposition(disposition) ?? fallbackName);
-  },
-
   async buildWithAI(file: File, provider: AIProviderId, instructions?: string): Promise<AIBuildResponse> {
     const form = new FormData();
     form.append('file', file);
