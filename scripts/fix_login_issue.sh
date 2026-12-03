@@ -1,7 +1,7 @@
 #!/bin/bash
 # Script to diagnose and fix login issues.
-# Connects to the PostgreSQL docker instance the same way as scripts/db_connect.sh
-# and sets/modifies the password of admin@opcp-psmc.com in the "users" table.
+# Connects to PostgreSQL (classic host install first, then docker container / compose)
+# using the same credentials as scripts/db_connect.sh, and sets/modifies the password of admin@opcp-psmc.com in the "users" table.
 
 # Run from the project root so .env and docker-compose.yml are found
 cd "$(dirname "$0")/.." || exit 1
@@ -48,23 +48,58 @@ if [ -z "$DB_USER" ] || [ -z "$DB_NAME" ]; then
     exit 1
 fi
 
-# Locate the running postgres container by its compose labels (working dir + service),
-# falling back to the container name from docker-compose.yml.
 PROJECT_DIR="$(pwd)"
-CONTAINER=$(docker ps -q \
-    --filter "label=com.docker.compose.project.working_dir=$PROJECT_DIR" \
-    --filter "label=com.docker.compose.service=postgres" | head -n 1)
-if [ -z "$CONTAINER" ]; then
-    CONTAINER=$(docker ps -q --filter "name=^opcp-workspace-postgres-${USER_ID:-1}-5432$" | head -n 1)
+DB_HOST="${DB_HOST:-localhost}"
+DB_PORT="${DB_PORT:-5432}"
+
+HAS_DOCKER=0
+command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1 && HAS_DOCKER=1
+
+# docker compose v2 plugin, or legacy docker-compose binary
+COMPOSE=""
+if [ "$HAS_DOCKER" -eq 1 ] && docker compose version >/dev/null 2>&1; then
+    COMPOSE="docker compose"
+elif command -v docker-compose >/dev/null 2>&1; then
+    COMPOSE="docker-compose"
 fi
 
-# Run psql inside the postgres container. SQL is read from stdin; extra args are passed to psql.
-run_psql() {
-    if [ -n "$CONTAINER" ]; then
-        docker exec -i -e PGPASSWORD="$DB_PASS" "$CONTAINER" psql -v ON_ERROR_STOP=1 -U "$DB_USER" -d "$DB_NAME" "$@"
-    else
-        docker-compose exec -T -e PGPASSWORD="$DB_PASS" postgres psql -v ON_ERROR_STOP=1 -U "$DB_USER" -d "$DB_NAME" "$@"
+# Detect how to reach postgres, in order:
+#   1. classic install: psql on the host connecting to $DB_HOST:$DB_PORT
+#   2. docker container (compose labels, then container name from docker-compose.yml)
+#   3. docker compose service "postgres"
+PSQL_MODE=""
+CONTAINER=""
+if command -v psql >/dev/null 2>&1 \
+    && PGPASSWORD="$DB_PASS" PGCONNECT_TIMEOUT=5 psql -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" \
+        -X -t -A -c "SELECT 1" </dev/null >/dev/null 2>&1; then
+    PSQL_MODE="host"
+elif [ "$HAS_DOCKER" -eq 1 ]; then
+    CONTAINER=$(docker ps -q \
+        --filter "label=com.docker.compose.project.working_dir=$PROJECT_DIR" \
+        --filter "label=com.docker.compose.service=postgres" | head -n 1)
+    if [ -z "$CONTAINER" ]; then
+        CONTAINER=$(docker ps -q --filter "name=^opcp-workspace-postgres-${USER_ID:-1}-5432$" | head -n 1)
     fi
+    if [ -n "$CONTAINER" ]; then
+        PSQL_MODE="container"
+    elif [ -n "$COMPOSE" ] && [ -n "$($COMPOSE ps -q postgres 2>/dev/null)" ]; then
+        PSQL_MODE="compose"
+    fi
+fi
+
+# Run psql against the detected backend. SQL is read from stdin; extra args are passed to psql.
+run_psql() {
+    case "$PSQL_MODE" in
+        host)
+            PGPASSWORD="$DB_PASS" psql -X -v ON_ERROR_STOP=1 -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" "$@" ;;
+        container)
+            docker exec -i -e PGPASSWORD="$DB_PASS" "$CONTAINER" psql -X -v ON_ERROR_STOP=1 -U "$DB_USER" -d "$DB_NAME" "$@" ;;
+        compose)
+            $COMPOSE exec -T -e PGPASSWORD="$DB_PASS" postgres psql -X -v ON_ERROR_STOP=1 -U "$DB_USER" -d "$DB_NAME" "$@" ;;
+        *)
+            echo "❌ PostgreSQL not reachable (no host psql connection to $DB_HOST:$DB_PORT, no postgres container)" >&2
+            return 1 ;;
+    esac
 }
 
 # bcrypt-hash the password read from stdin (same algorithm as app/auth/password.py).
@@ -76,6 +111,7 @@ hash_password() {
     if out=$(printf '%s' "$pw" | python3 -c "$code" 2>/dev/null) && [ -n "$out" ]; then
         echo "$out"; return 0
     fi
+    [ "$HAS_DOCKER" -eq 1 ] || return 1
     backend=$(docker ps -q \
         --filter "label=com.docker.compose.project.working_dir=$PROJECT_DIR" \
         --filter "label=com.docker.compose.service=backend-component" | head -n 1)
@@ -88,10 +124,20 @@ hash_password() {
 echo "=== OPCP Login Issue Troubleshooting ==="
 echo ""
 echo "🔌 PostgreSQL: $DB_HOST:$DB_PORT / $DB_NAME (user: $DB_USER)"
+case "$PSQL_MODE" in
+    host)      echo "   Access: classic install (host psql)" ;;
+    container) echo "   Access: docker container $CONTAINER" ;;
+    compose)   echo "   Access: $COMPOSE service postgres" ;;
+    *)         echo "   Access: ❌ not found" ;;
+esac
 echo ""
 
 echo "1. Checking Docker containers..."
-docker-compose ps
+if [ -n "$COMPOSE" ]; then
+    $COMPOSE ps
+else
+    echo "Skipped (docker compose not available)."
+fi
 
 echo ""
 echo "2. Checking backend health..."
@@ -161,12 +207,16 @@ unset ADMIN_PASSWORD
 
 echo ""
 echo ""
-echo "6. Checking nginx logs for errors..."
-docker-compose logs --tail=50 nginx | grep -i error || echo "No errors in nginx logs"
+if [ -n "$COMPOSE" ]; then
+    echo "6. Checking nginx logs for errors..."
+    $COMPOSE logs --tail=50 nginx | grep -i error || echo "No errors in nginx logs"
 
-echo ""
-echo "7. Checking backend logs for errors..."
-docker-compose logs --tail=50 ai-OPCP | grep -i error || echo "No errors in backend logs"
+    echo ""
+    echo "7. Checking backend logs for errors..."
+    $COMPOSE logs --tail=50 ai-OPCP | grep -i error || echo "No errors in backend logs"
+else
+    echo "6-7. Skipped container log checks (docker compose not available)."
+fi
 
 echo ""
 echo "=== Troubleshooting Complete ==="
