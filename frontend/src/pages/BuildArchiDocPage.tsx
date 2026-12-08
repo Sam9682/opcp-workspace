@@ -1,11 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   ARCHI_DOC_EXTENSIONS,
+  ARCHI_DOC_TYPES,
+  DEFAULT_ARCHI_DOC_TYPE,
   archiDocService,
   extractArchiDocError,
   isAcceptedArchiDocFile,
   type AIBuildResponse,
   type ArchiDocExportFormat,
+  type ArchiDocType,
 } from '../services/archiDocService';
 import { oracleService, type AIProviderId, type AvailableProvider } from '../services/oracleService';
 import { MarkdownRenderer } from '../components/MarkdownRenderer';
@@ -14,8 +17,10 @@ import { useTranslation } from '../hooks/useLanguage';
 /**
  * Build Architecture Document page.
  *
- * The user picks a file from the local disk; the selected agentic AI updates
- * the CloudStore VCF parameters template (.odt) with the values of that file.
+ * The user selects the type of architecture document (OPCP Core, OPCP Core +
+ * CloudStore, OPCP Core + CloudStore + VCF), which selects the Word template
+ * of the `./templates` folder, and picks a file from the local disk; the
+ * selected agentic AI updates the template with the values of that file.
  * The result is previewed and exported as Word or PDF.
  */
 
@@ -24,6 +29,7 @@ const INSTRUCTIONS_MAX_LENGTH = 5000;
 export const BuildArchiDocPage = () => {
   const { t } = useTranslation();
 
+  const [docType, setDocType] = useState<ArchiDocType>(DEFAULT_ARCHI_DOC_TYPE);
   const [file, setFile] = useState<File | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -61,6 +67,15 @@ export const BuildArchiDocPage = () => {
     };
   }, []);
 
+  const handleDocTypeChange = (next: ArchiDocType) => {
+    if (next === docType) return;
+    setDocType(next);
+    // A result belongs to the template it was generated from.
+    setError(null);
+    setResult(null);
+    setDownloadError(null);
+  };
+
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const selected = e.target.files?.[0] ?? null;
     setError(null);
@@ -94,7 +109,7 @@ export const BuildArchiDocPage = () => {
     setDownloadError(null);
     setRunning(true);
     try {
-      setResult(await archiDocService.buildWithAI(file, providerId, instructions));
+      setResult(await archiDocService.buildWithAI(file, providerId, docType, instructions));
     } catch (err) {
       const message = await extractArchiDocError(err);
       setError(message ? `${t('page.buildArchiDoc.error.generate')} (${message})` : t('page.buildArchiDoc.error.generate'));
@@ -108,7 +123,7 @@ export const BuildArchiDocPage = () => {
     setDownloading(format);
     setDownloadError(null);
     try {
-      await archiDocService.exportAIResult(result.content, result.source_name, format);
+      await archiDocService.exportAIResult(result.content, result.source_name, format, result.doc_type);
     } catch {
       setDownloadError(t('page.buildArchiDoc.error.download'));
     } finally {
@@ -133,13 +148,44 @@ export const BuildArchiDocPage = () => {
       <h1 className="text-2xl font-bold text-[#000E9C] mb-2">{t('page.buildArchiDoc.title')}</h1>
       <p className="text-sm text-gray-600 mb-5">{t('page.buildArchiDoc.intro')}</p>
 
-      {/* ---- Section 1: generation method (agentic AI only) ---- */}
+      {/* ---- Section 1: generation method (agentic AI) + type of document ---- */}
       <section className="card p-6 mb-5">
         <h2 className="text-lg font-semibold text-[#000E9C] mb-3">{t('page.buildArchiDoc.section.mode')}</h2>
-        <p className="text-sm text-gray-700">
+        <p className="text-sm text-gray-700 mb-4">
           <span className="font-medium">{t('page.buildArchiDoc.mode.ai')}</span>
           <span className="block text-gray-500">{t('page.buildArchiDoc.mode.ai.help')}</span>
         </p>
+        <fieldset>
+          <legend className="text-sm font-medium text-gray-700 mb-2">{t('page.buildArchiDoc.docType.label')}</legend>
+          <div className="grid gap-3 sm:grid-cols-3">
+            {ARCHI_DOC_TYPES.map((option) => {
+              const selected = option.id === docType;
+              return (
+                <label
+                  key={option.id}
+                  className={`flex items-start gap-2 p-3 border rounded cursor-pointer transition-colors ${
+                    selected ? 'border-[#000E9C] bg-[#000E9C]/5' : 'border-gray-300 hover:border-[#4949FF]'
+                  } ${running ? 'opacity-60 cursor-not-allowed' : ''}`}
+                >
+                  <input
+                    type="radio"
+                    name="archi-doc-type"
+                    value={option.id}
+                    checked={selected}
+                    disabled={running}
+                    onChange={() => handleDocTypeChange(option.id)}
+                    className="mt-1 accent-[#000E9C]"
+                  />
+                  <span className="text-sm">
+                    <span className="block font-medium text-gray-800">{t(`page.buildArchiDoc.docType.${option.id}`)}</span>
+                    <span className="block text-gray-500">{t(`page.buildArchiDoc.docType.${option.id}.help`)}</span>
+                    <span className="block mt-1 text-xs text-gray-400 break-all">templates/{option.template}</span>
+                  </span>
+                </label>
+              );
+            })}
+          </div>
+        </fieldset>
       </section>
 
       {/* ---- Section 2: input file ---- */}

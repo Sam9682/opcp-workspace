@@ -3,11 +3,43 @@ import type { AIProviderId } from './oracleService';
 
 /**
  * Build Architecture Document service client (`/api/archi-doc/*`): the
- * agentic AI updates the CloudStore VCF parameters template (.odt) with the
- * values of the uploaded file, then the result is exported as PDF/Word.
+ * agentic AI updates the Word architecture template of the selected document
+ * type (read by the backend from `./templates`) with the values of the
+ * uploaded file, then the result is exported as PDF/Word.
  */
 
 export type ArchiDocExportFormat = 'pdf' | 'docx';
+
+/** Type of architecture document (mirrors DOC_TYPES in the backend). */
+export type ArchiDocType = 'core' | 'core_cloudstore' | 'core_cloudstore_vcf';
+
+export interface ArchiDocTypeOption {
+  id: ArchiDocType;
+  /** Word template used by the backend, in the `./templates` folder. */
+  template: string;
+  /** File name stem of the exported document. */
+  exportStem: string;
+}
+
+export const ARCHI_DOC_TYPES: readonly ArchiDocTypeOption[] = [
+  {
+    id: 'core',
+    template: 'Document-architecture-OPCP-Core-template.docx',
+    exportStem: 'Document-architecture-OPCP-Core',
+  },
+  {
+    id: 'core_cloudstore',
+    template: 'Document-architecture-OPCP-Core-CloudStore-template.docx',
+    exportStem: 'Document-architecture-OPCP-Core-CloudStore',
+  },
+  {
+    id: 'core_cloudstore_vcf',
+    template: 'Document-architecture-OPCP-Core-CloudStore-VCF-template.docx',
+    exportStem: 'Document-architecture-OPCP-Core-CloudStore-VCF',
+  },
+];
+
+export const DEFAULT_ARCHI_DOC_TYPE: ArchiDocType = 'core_cloudstore_vcf';
 
 /** Accepted file extensions (mirrors AI_EXTENSIONS in the backend). */
 export const ARCHI_DOC_EXTENSIONS: readonly string[] = [
@@ -25,6 +57,7 @@ export interface AIBuildResponse {
   template_name: string;
   ai_provider: string;
   processing_time: number;
+  doc_type: ArchiDocType;
 }
 
 function saveBlob(blob: Blob, filename: string): void {
@@ -69,19 +102,30 @@ export async function extractArchiDocError(err: unknown): Promise<string | undef
 }
 
 export const archiDocService = {
-  async buildWithAI(file: File, provider: AIProviderId, instructions?: string): Promise<AIBuildResponse> {
+  async buildWithAI(
+    file: File,
+    provider: AIProviderId,
+    docType: ArchiDocType,
+    instructions?: string,
+  ): Promise<AIBuildResponse> {
     const form = new FormData();
     form.append('file', file);
     form.append('ai_provider', provider);
+    form.append('doc_type', docType);
     if (instructions && instructions.trim()) form.append('instructions', instructions.trim());
     const response = await api.post<AIBuildResponse>('/archi-doc/ai', form);
     return response.data;
   },
 
-  async exportAIResult(content: string, sourceName: string, format: ArchiDocExportFormat): Promise<void> {
+  async exportAIResult(
+    content: string,
+    sourceName: string,
+    format: ArchiDocExportFormat,
+    docType: ArchiDocType = DEFAULT_ARCHI_DOC_TYPE,
+  ): Promise<void> {
     const response = await api.post(
       '/archi-doc/export',
-      { content, source_name: sourceName, format },
+      { content, source_name: sourceName, format, doc_type: docType },
       { responseType: 'blob' },
     );
     const disposition =
@@ -89,7 +133,8 @@ export const archiDocService = {
       (response.headers?.['Content-Disposition'] as string | undefined);
     saveBlob(
       response.data as Blob,
-      filenameFromDisposition(disposition) ?? `OPCP-CloudStore-VCF-parameters.${format}`,
+      filenameFromDisposition(disposition) ??
+        `${ARCHI_DOC_TYPES.find((d) => d.id === docType)?.exportStem ?? 'Document-architecture'}.${format}`,
     );
   },
 };

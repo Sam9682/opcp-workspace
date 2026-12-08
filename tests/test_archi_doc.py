@@ -49,11 +49,61 @@ def test_unsupported_extension_is_rejected():
     assert exc.value.code == "INVALID_FILE_TYPE"
 
 
-@pytest.mark.skipif(not service.ODT_TEMPLATE_PATH.is_file(), reason="ODT template not present")
-def test_odt_template_to_markdown():
-    text = service.odt_to_text(service.ODT_TEMPLATE_PATH.read_bytes())
+_ODT_SAMPLE = service.PUBLISH_DIR / "docs" / "OPCP - CloudStore VCF parameters_0.3.odt"
+
+
+@pytest.mark.skipif(not _ODT_SAMPLE.is_file(), reason="ODT sample not present")
+def test_odt_input_to_markdown():
+    text = service.odt_to_text(_ODT_SAMPLE.read_bytes())
     assert "| Version | Author | Date | Notes |" in text
     assert "vcf_mgmt_network_name" in text
+
+
+def test_doc_types_map_to_the_templates_folder():
+    assert set(service.DOC_TYPES) == {"core", "core_cloudstore", "core_cloudstore_vcf"}
+    for dtype in service.DOC_TYPES.values():
+        assert dtype.template_path.parent == service.TEMPLATES_DIR
+        assert dtype.template_path.is_file(), dtype.template_path
+    assert service.get_doc_type(None).id == service.DEFAULT_DOC_TYPE
+
+
+def test_unknown_doc_type_is_rejected():
+    with pytest.raises(service.ArchiDocError) as exc:
+        service.get_doc_type("vcf-only")
+    assert exc.value.code == "INVALID_DOC_TYPE"
+
+
+@pytest.mark.parametrize(
+    "doc_type, present, absent",
+    [
+        ("core", "PROJET-A", "CLOUDSTORE"),
+        ("core_cloudstore", "CLOUDSTORE", "VCF-MGT"),
+        ("core_cloudstore_vcf", "VCF-MGT", None),
+    ],
+)
+def test_docx_template_to_markdown_keeps_tables(doc_type, present, absent):
+    dtype = service.get_doc_type(doc_type)
+    text = service.docx_to_text(dtype.template_path.read_bytes())
+    assert "| Zone | CIDR | VLAN | Rôle |" in text          # address plan table
+    assert "# Plan d'adressage IP et VLAN" in text           # heading
+    assert "openstack " in text                              # code block (1x1 table)
+    assert present in text
+    if absent:
+        assert absent not in text
+
+
+def test_ai_prompt_uses_the_selected_template():
+    dtype = service.get_doc_type("core")
+    prompt = service.build_ai_prompt("TEMPLATE BODY", "params.json", "{}", None, dtype)
+    assert dtype.template in prompt and "no CloudStore and no VCF" in prompt
+    assert "TEMPLATE BODY" in prompt
+
+
+def test_ai_export_filename_follows_the_doc_type():
+    assert service.build_ai_export_filename("p.json", "docx", "core") == "Document-architecture-OPCP-Core__p.docx"
+    assert service.build_ai_export_filename("p.json", "pdf", "core_cloudstore_vcf").startswith(
+        "Document-architecture-OPCP-Core-CloudStore-VCF__"
+    )
 
 
 def test_render_markdown_docx_handles_tables():

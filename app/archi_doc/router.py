@@ -2,7 +2,7 @@
 
 - ``POST /api/archi-doc/script``          run build-architecture-document.sh (multipart file)
 - ``GET  /api/archi-doc/script/{job_id}`` download the generated .docx
-- ``POST /api/archi-doc/ai``              update the .odt parameters template with AI
+- ``POST /api/archi-doc/ai``              update the Word template of the selected document type with AI
 - ``POST /api/archi-doc/export``          render the AI result as PDF or Word
 
 All endpoints require an authenticated user.
@@ -26,6 +26,9 @@ from app.models.user import User
 
 router = APIRouter(prefix="/api/archi-doc", tags=["archi-doc"])
 
+# Mirrors service.DOC_TYPES: Core, Core + CloudStore, Core + CloudStore + VCF.
+DocTypeId = Literal["core", "core_cloudstore", "core_cloudstore_vcf"]
+
 _DOCX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 
 
@@ -43,12 +46,14 @@ class AIBuildResponse(BaseModel):
     template_name: str
     ai_provider: str
     processing_time: float
+    doc_type: DocTypeId
 
 
 class ExportRequest(BaseModel):
     content: str = Field(..., min_length=1)
     source_name: str = Field(default="document")
     format: Literal["pdf", "docx"] = "docx"
+    doc_type: DocTypeId = service.DEFAULT_DOC_TYPE
 
 
 def _http_error(exc: Exception) -> HTTPException:
@@ -108,18 +113,19 @@ async def download_script_output(job_id: str, current_user: User = Depends(get_c
     return FileResponse(path, media_type=_DOCX_MEDIA_TYPE, filename=path.name)
 
 
-@router.post("/ai", response_model=AIBuildResponse, summary="Update the VCF parameters template with AI")
+@router.post("/ai", response_model=AIBuildResponse, summary="Update the architecture document template with AI")
 async def build_with_ai(
     file: Annotated[UploadFile, File(description="Input file with the deployment values")],
     ai_provider: Annotated[Literal["shai", "kiro", "openai", "opcp_companion"], Form()],
     instructions: Annotated[Optional[str], Form(max_length=5000)] = None,
+    doc_type: Annotated[DocTypeId, Form(description="Type of architecture document (selects the Word template)")] = service.DEFAULT_DOC_TYPE,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> AIBuildResponse:
     try:
         data = await _read_upload(file)
         result = await service.build_with_ai(
-            db, file.filename or "", data, ai_provider, instructions, str(current_user.id)
+            db, file.filename or "", data, ai_provider, instructions, str(current_user.id), doc_type
         )
     except Exception as exc:
         raise _http_error(exc)
@@ -135,7 +141,7 @@ async def export_ai_result(request: ExportRequest, current_user: User = Depends(
             body, media_type = render_pdf(request.content), "application/pdf"
     except Exception as exc:
         raise _http_error(exc)
-    filename = service.build_ai_export_filename(request.source_name, request.format)
+    filename = service.build_ai_export_filename(request.source_name, request.format, request.doc_type)
     return Response(
         content=body,
         media_type=media_type,

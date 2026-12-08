@@ -557,11 +557,18 @@ export const fr: TranslationDictionary = {
   // ---- Build Architecture Document page ----
   'page.buildArchiDoc.title': 'Build Architecture Document',
   'page.buildArchiDoc.intro':
-    "Générez le document d'architecture VCF sur OPCP à partir d'un fichier de votre poste : une IA agentique met à jour le modèle « OPCP - CloudStore VCF parameters ».",
+    "Générez le document d'architecture OPCP à partir d'un fichier de votre poste : choisissez le type de document, une IA agentique met à jour le modèle Word correspondant.",
   'page.buildArchiDoc.section.mode': 'Méthode de génération',
   'page.buildArchiDoc.mode.ai': 'IA agentique',
   'page.buildArchiDoc.mode.ai.help':
-    "L'IA met à jour le modèle « OPCP - CloudStore VCF parameters » (.odt) avec les valeurs du fichier sélectionné.",
+    "L'IA met à jour le modèle Word du type de document choisi (dossier ./templates) avec les valeurs du fichier sélectionné.",
+  'page.buildArchiDoc.docType.label': "Type de document d'architecture",
+  'page.buildArchiDoc.docType.core': 'Core',
+  'page.buildArchiDoc.docType.core.help': 'OPCP Core seul : control plane, TOR, nœuds bare metal Ironic et réseaux des projets.',
+  'page.buildArchiDoc.docType.core_cloudstore': 'Core + CloudStore',
+  'page.buildArchiDoc.docType.core_cloudstore.help': 'OPCP Core avec le nœud CloudStore (VLAN 800, ingress VIP, délégation DNS), sans VCF.',
+  'page.buildArchiDoc.docType.core_cloudstore_vcf': 'Core + CloudStore + VCF',
+  'page.buildArchiDoc.docType.core_cloudstore_vcf.help': 'OPCP Core, CloudStore et déploiement VCF (domaines de management et de workload).',
   'page.buildArchiDoc.section.file': 'Fichier source',
   'page.buildArchiDoc.file.help.ai':
     'Sélectionnez un fichier contenant les valeurs de déploiement : parameters.json, résultat .tar.gz, ou un document (PDF, Word, ODT, texte). Les mots de passe sont masqués avant envoi à l\'IA.',
@@ -1101,11 +1108,18 @@ export const en: TranslationDictionary = {
   // ---- Build Architecture Document page ----
   'page.buildArchiDoc.title': 'Build Architecture Document',
   'page.buildArchiDoc.intro':
-    'Generate the VCF on OPCP architecture document from a file on your computer: an agentic AI updates the "OPCP - CloudStore VCF parameters" template.',
+    'Generate the OPCP architecture document from a file on your computer: choose the type of document, an agentic AI updates the matching Word template.',
   'page.buildArchiDoc.section.mode': 'Generation method',
   'page.buildArchiDoc.mode.ai': 'Agentic AI',
   'page.buildArchiDoc.mode.ai.help':
-    'The AI updates the "OPCP - CloudStore VCF parameters" template (.odt) with the values of the selected file.',
+    'The AI updates the Word template of the selected document type (./templates folder) with the values of the selected file.',
+  'page.buildArchiDoc.docType.label': 'Type of architecture document',
+  'page.buildArchiDoc.docType.core': 'Core',
+  'page.buildArchiDoc.docType.core.help': 'OPCP Core only: control plane, TOR, Ironic bare metal nodes and project networks.',
+  'page.buildArchiDoc.docType.core_cloudstore': 'Core + CloudStore',
+  'page.buildArchiDoc.docType.core_cloudstore.help': 'OPCP Core with the CloudStore node (VLAN 800, ingress VIP, DNS delegation), without VCF.',
+  'page.buildArchiDoc.docType.core_cloudstore_vcf': 'Core + CloudStore + VCF',
+  'page.buildArchiDoc.docType.core_cloudstore_vcf.help': 'OPCP Core, CloudStore and the VCF deployment (management and workload domains).',
   'page.buildArchiDoc.section.file': 'Source file',
   'page.buildArchiDoc.file.help.ai':
     'Select a file with the deployment values: parameters.json, .tar.gz result, or a document (PDF, Word, ODT, text). Passwords are masked before being sent to the AI.',

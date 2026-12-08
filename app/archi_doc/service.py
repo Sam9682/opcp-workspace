@@ -7,9 +7,11 @@ Two generation modes:
   ``parameters.json`` (wrapped into a data dir, passwords masked), against the
   generic architecture ``.docx`` template. The generated document is kept in a
   per-job temp dir and downloaded with :func:`get_job_output`.
-* :func:`build_with_ai` sends the CloudStore VCF parameters ``.odt`` template
-  and the text of the uploaded file to the selected AI provider, which returns
-  the updated document as Markdown (exported like the Document Adapter).
+* :func:`build_with_ai` sends the Word architecture template of the selected
+  document type (:data:`DOC_TYPES`: Core, Core + CloudStore, Core + CloudStore
+  + VCF, read from ``./templates``) and the text of the uploaded file to the
+  selected AI provider, which returns the updated document as Markdown
+  (exported like the Document Adapter).
 
 Secrets never leave the backend: the password fields of a JSON file are masked
 before being written to the data dir or sent to an AI provider.
@@ -53,7 +55,37 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 PUBLISH_DIR = REPO_ROOT / "docs" / "to_publish"
 SCRIPT_PATH = PUBLISH_DIR / "scripts" / "build-architecture-document.sh"
 DOCX_TEMPLATE_PATH = PUBLISH_DIR / "docs" / "Document-architecture-VCF-OPCP-generic-tf-OVHcloud.docx"
-ODT_TEMPLATE_PATH = PUBLISH_DIR / "docs" / "OPCP - CloudStore VCF parameters_0.3.odt"
+TEMPLATES_DIR = REPO_ROOT / "templates"
+
+
+@dataclass(frozen=True)
+class DocType:
+    """A type of architecture document and its Word template in ``./templates``."""
+
+    id: str
+    label: str
+    template: str
+    export_stem: str
+
+    @property
+    def template_path(self) -> Path:
+        return TEMPLATES_DIR / self.template
+
+
+DOC_TYPES: dict[str, DocType] = {
+    d.id: d
+    for d in (
+        DocType("core", "OPCP Core",
+                "Document-architecture-OPCP-Core-template.docx", "Document-architecture-OPCP-Core"),
+        DocType("core_cloudstore", "OPCP Core + CloudStore",
+                "Document-architecture-OPCP-Core-CloudStore-template.docx",
+                "Document-architecture-OPCP-Core-CloudStore"),
+        DocType("core_cloudstore_vcf", "OPCP Core + CloudStore + VCF",
+                "Document-architecture-OPCP-Core-CloudStore-VCF-template.docx",
+                "Document-architecture-OPCP-Core-CloudStore-VCF"),
+    )
+}
+DEFAULT_DOC_TYPE = "core_cloudstore_vcf"
 
 JOBS_DIR = Path(tempfile.gettempdir()) / "opcp-archi-doc"
 JOB_TTL_SECONDS = 3600
@@ -119,6 +151,7 @@ class AIResult:
     template_name: str
     ai_provider: str
     processing_time: float
+    doc_type: str = DEFAULT_DOC_TYPE
 
 
 # ----------------------------------------------------------------------------
@@ -358,6 +391,101 @@ def odt_to_text(data: bytes) -> str:
 
 
 # ----------------------------------------------------------------------------
+# DOCX -> Markdown-ish text (architecture templates: tables matter)
+# ----------------------------------------------------------------------------
+_W_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+
+
+def _w(tag: str) -> str:
+    return f"{{{_W_NS}}}{tag}"
+
+
+def _docx_par_text(p) -> str:
+    parts: list[str] = []
+    for el in p.iter():
+        if el.tag == _w("t") and el.text:
+            parts.append(el.text)
+        elif el.tag == _w("tab"):
+            parts.append("\t")
+        elif el.tag in (_w("br"), _w("cr")):
+            parts.append(" ")
+    return "".join(parts).strip()
+
+
+def docx_to_text(data: bytes) -> str:
+    """Extract a ``.docx`` document as Markdown-ish text, in document order.
+
+    Headings become ``#`` titles, list paragraphs ``-`` items and tables
+    Markdown tables (a 1x1 table, used for callouts and code blocks, is kept as
+    plain text). Unlike the Document Adapter extraction, tables are not lost.
+    """
+    try:
+        import docx  # python-docx
+        from docx.table import Table
+        from docx.text.paragraph import Paragraph
+    except ImportError as exc:  # pragma: no cover - python-docx is in requirements.txt
+        raise ArchiDocError("python-docx is not installed on the server", code="SERVER_TOOL_MISSING",
+                            status_code=500) from exc
+    try:
+        document = docx.Document(io.BytesIO(data))
+    except Exception as exc:
+        raise ArchiDocError(f"Invalid Word file: {exc}", code="INVALID_DOCX") from exc
+
+    lines: list[str] = []
+    for el in document.element.body.iterchildren():
+        if el.tag == _w("p"):
+            p = Paragraph(el, document)
+            text = _docx_par_text(el)
+            if not text:
+                continue
+            style = (p.style.name if p.style is not None else "") or ""
+            m = re.match(r"Heading (\d)", style)
+            if m:
+                lines.extend(["", f"{'#' * int(m.group(1))} {text}", ""])
+            elif style.startswith("List"):
+                lines.append(f"- {text}")
+            else:
+                lines.append(text)
+        elif el.tag == _w("tbl"):
+            table = Table(el, document)
+            rows = []
+            for row in table.rows:
+                cells, seen = [], set()
+                for cell in row.cells:
+                    if id(cell._tc) in seen:     # merged cell repeated by python-docx
+                        continue
+                    seen.add(id(cell._tc))
+                    cells.append([t for t in (_docx_par_text(q) for q in cell._tc.iter(_w("p"))) if t])
+                if any(cells):
+                    rows.append(cells)
+            if not rows:
+                continue
+            if len(rows) == 1 and len(rows[0]) == 1:   # callout or code block
+                lines.extend([""] + rows[0][0] + [""])
+                continue
+            rows = [[" / ".join(c).replace("|", "\\|") for c in r] for r in rows]
+            width = max(len(r) for r in rows)
+            rows = [r + [""] * (width - len(r)) for r in rows]
+            lines.append("")
+            lines.append("| " + " | ".join(rows[0]) + " |")
+            lines.append("|" + "---|" * width)
+            lines.extend("| " + " | ".join(r) + " |" for r in rows[1:])
+            lines.append("")
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
+
+
+def get_doc_type(doc_type: Optional[str]) -> DocType:
+    """Return the document type, or raise ``INVALID_DOC_TYPE``."""
+    found = DOC_TYPES.get(doc_type or DEFAULT_DOC_TYPE)
+    if found is None:
+        raise ArchiDocError(
+            f"Unknown document type: '{doc_type}'. Accepted: {', '.join(DOC_TYPES)}",
+            code="INVALID_DOC_TYPE",
+        )
+    return found
+
+
+# ----------------------------------------------------------------------------
 # AI mode
 # ----------------------------------------------------------------------------
 def _mask_free_text(text: str) -> str:
@@ -413,24 +541,40 @@ def input_to_text(filename: str, data: bytes) -> str:
     return _mask_free_text(data.decode("utf-8", errors="replace"))
 
 
-def build_ai_prompt(template_text: str, input_name: str, input_text: str, instructions: Optional[str]) -> str:
+def build_ai_prompt(
+    template_text: str,
+    input_name: str,
+    input_text: str,
+    instructions: Optional[str],
+    doc_type: Optional[DocType] = None,
+) -> str:
+    doc_type = doc_type or get_doc_type(None)
     if len(input_text) > MAX_AI_INPUT_CHARS:
         input_text = input_text[:MAX_AI_INPUT_CHARS] + "\n[... truncated ...]"
     extra = f"\n\nAdditional instructions from the user:\n{instructions.strip()}" if instructions and instructions.strip() else ""
-    return f"""You are an OVHcloud OPCP / VMware Cloud Foundation (VCF) solution architect.
+    scope = {
+        "core": "OPCP Core only (control plane, TOR, Ironic bare metal nodes, Neutron networks of the OpenStack "
+                "projects). There is no CloudStore and no VCF in this deployment: do not add them.",
+        "core_cloudstore": "OPCP Core with the CloudStore node (Deployer/tofu). There is no VCF in this deployment: "
+                           "do not add VCF domains, ESXi or NSX.",
+        "core_cloudstore_vcf": "OPCP Core with CloudStore (Deployer/tofu) driving a VMware Cloud Foundation (VCF) "
+                               "deployment (management and workload domains).",
+    }[doc_type.id]
+    return f"""You are an OVHcloud OPCP solution architect.
 
-Your task: produce an UPDATED version of the document template "CloudStore — VCF Parameters" below, filled in with the values found in the user's input file "{input_name}".
+Your task: produce an UPDATED version of the architecture document template "{doc_type.label}" below, filled in with the values found in the user's input file "{input_name}".
+Scope of the document: {scope}
 
 Rules:
-- Keep the exact structure of the template: same title, same sections and headings in the same order, same parameter names, descriptions and examples.
-- For every parameter, set its "Value:" line from the input file. Match parameters by name (JSON keys usually match the parameter names exactly).
-- When the input has no value for a parameter, keep the template value if one is already set, otherwise write "Value: ______________________________________________".
+- Keep the exact structure of the template: same title, same sections and headings in the same order, same tables with the same columns.
+- The template contains generic example values (example.com domain, 10.10.x.x addresses, VLANs, port numbers, node names and counts). Replace each of them with the matching value of the input file; match parameters by name (JSON keys usually match the parameter names).
+- When the input has no value for an item, keep the template example value and list it in the review notes as "to be confirmed".
 - Never invent values (UUIDs, IPs, VLANs, names). Never write a password or secret: write "{MASK}" (generated or provided out of band).
-- Add a new row to the "Revision History" table: next version number, author "OPCP Workspace (AI)", today's date ({time.strftime('%d/%m/%Y')}), notes "Values updated from {input_name}".
-- At the end, add a section "## Review notes" listing: the values that changed compared to the template, the parameters still to be filled, and any inconsistency you notice (e.g. a VLAN that does not match, a subnet that is not a /24 when a /24 is required, an IP outside its subnet).
+- Set the version date of the cover page to today's date ({time.strftime('%d/%m/%Y')}).
+- At the end, add a section "## Review notes" listing: the values taken from the input file, the example values still to be confirmed, and any inconsistency you notice (e.g. a VLAN that does not match, an IP outside its subnet, overlapping subnets).
 - Answer with the full updated document only, in Markdown (headings, lists, tables). No preamble, no code fence around the whole document.{extra}
 
-===== TEMPLATE: {ODT_TEMPLATE_PATH.name} =====
+===== TEMPLATE: {doc_type.template} =====
 {template_text}
 
 ===== INPUT FILE: {input_name} =====
@@ -445,23 +589,25 @@ async def build_with_ai(
     provider_id: str,
     instructions: Optional[str],
     user_id: str,
+    doc_type: Optional[str] = None,
 ) -> AIResult:
-    """Update the CloudStore VCF parameters template with the AI provider."""
+    """Update the Word architecture template of ``doc_type`` with the AI provider."""
+    dtype = get_doc_type(doc_type)
     if not is_provider_enabled(db, provider_id):
         raise ProviderDisabledError(provider_id)
-    if not ODT_TEMPLATE_PATH.is_file():
+    if not dtype.template_path.is_file():
         raise ArchiDocError(
-            f"Server file missing: {ODT_TEMPLATE_PATH.name}", code="SERVER_FILE_MISSING", status_code=500
+            f"Server file missing: templates/{dtype.template}", code="SERVER_FILE_MISSING", status_code=500
         )
 
     input_text = input_to_text(filename, data)
     if not input_text.strip():
         raise ArchiDocError("No text could be read from the uploaded file", code="EMPTY_FILE")
-    template_text = odt_to_text(ODT_TEMPLATE_PATH.read_bytes())
-    prompt = build_ai_prompt(template_text, filename, input_text, instructions)
+    template_text = docx_to_text(dtype.template_path.read_bytes())
+    prompt = build_ai_prompt(template_text, filename, input_text, instructions, dtype)
 
     logger.info(
-        f"Build Archi Doc (ai) by user {user_id}: input={filename}, provider={provider_id}, "
+        f"Build Archi Doc (ai) by user {user_id}: input={filename}, type={dtype.id}, provider={provider_id}, "
         f"prompt_chars={len(prompt)}"
     )
     start = time.perf_counter()
@@ -484,12 +630,13 @@ async def build_with_ai(
     return AIResult(
         content=content,
         source_name=filename,
-        template_name=ODT_TEMPLATE_PATH.name,
+        template_name=dtype.template,
         ai_provider=provider_id,
         processing_time=time.perf_counter() - start,
+        doc_type=dtype.id,
     )
 
 
-def build_ai_export_filename(source_name: str, fmt: str) -> str:
+def build_ai_export_filename(source_name: str, fmt: str, doc_type: Optional[str] = None) -> str:
     ext = "docx" if fmt == "docx" else "pdf"
-    return f"OPCP-CloudStore-VCF-parameters__{_safe_stem(source_name)}.{ext}"
+    return f"{get_doc_type(doc_type).export_stem}__{_safe_stem(source_name)}.{ext}"
