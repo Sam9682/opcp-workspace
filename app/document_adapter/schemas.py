@@ -41,7 +41,7 @@ class AdaptationRequest(BaseModel):
         description="Stored filename from a prior /documents/upload (mutually exclusive with document_id)",
     )
     audience_level: AudienceLevel = Field(..., description="Target audience profile for the adaptation")
-    ai_provider: Literal["shai", "kiro", "openai", "opcp_companion"] = Field(
+    ai_provider: Literal["shai", "kiro", "claude", "openai", "opcp_companion"] = Field(
         ..., description="AI provider used to perform the adaptation"
     )
     additional_context: Optional[str] = Field(

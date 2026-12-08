@@ -1019,6 +1019,7 @@ async def get_login_logs(
 _AI_PROVIDER_NAMES = {
     "shai": "Shai AI (OVH)",
     "kiro": "Kiro AI (AWS)",
+    "claude": "Claude (Anthropic)",
     "openai": "ChatGPT (OpenAI)",
     "opcp_companion": "OPCP Companion (RAG)",
 }

@@ -9,7 +9,7 @@ export interface Source {
 interface OracleQuery {
   question: string;
   context?: string;
-  ai_provider?: 'shai' | 'kiro' | 'openai' | 'opcp_companion';
+  ai_provider?: 'shai' | 'kiro' | 'claude' | 'openai' | 'opcp_companion';
   temperature?: number;
   max_tokens?: number;
 }
@@ -46,7 +46,7 @@ interface ForumAnalysisResponse {
   confidence: number;
 }
 
-export type AIProviderId = 'shai' | 'kiro' | 'openai' | 'opcp_companion';
+export type AIProviderId = 'shai' | 'kiro' | 'claude' | 'openai' | 'opcp_companion';
 
 export interface AvailableProvider {
   id: AIProviderId;
@@ -150,7 +150,7 @@ class OracleService {
     return response.data;
   }
 
-  async analyzeForumMessages(aiProvider: 'shai' | 'kiro' | 'openai' | 'opcp_companion' = 'kiro'): Promise<ForumAnalysisResponse> {
+  async analyzeForumMessages(aiProvider: 'shai' | 'kiro' | 'claude' | 'openai' | 'opcp_companion' = 'kiro'): Promise<ForumAnalysisResponse> {
     const response = await api.post('/oracle/analyze/forum', {
       analysis_type: 'forum_summary',
       ai_provider: aiProvider

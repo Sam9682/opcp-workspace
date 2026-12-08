@@ -7,9 +7,10 @@ Two generation modes:
   ``parameters.json`` (wrapped into a data dir, passwords masked), against the
   generic architecture ``.docx`` template. The generated document is kept in a
   per-job temp dir and downloaded with :func:`get_job_output`.
-* :func:`build_with_ai` sends the Word architecture template of the selected
-  document type (:data:`DOC_TYPES`: Core, Core + CloudStore, Core + CloudStore
-  + VCF, read from ``./templates``) and the text of the uploaded file to the
+* :func:`build_with_ai` sends the selected Word template of ``./templates``
+  (:func:`list_templates`; the known ones map to :data:`DOC_TYPES`: Core,
+  Core + CloudStore, Core + CloudStore + VCF) and the text of the source (an
+  uploaded file, a ``.tar.gz`` archive or the files of a folder) to the
   selected AI provider, which returns the updated document as Markdown
   (exported like the Document Adapter).
 
@@ -86,6 +87,9 @@ DOC_TYPES: dict[str, DocType] = {
     )
 }
 DEFAULT_DOC_TYPE = "core_cloudstore_vcf"
+# Doc type id of a template of ./templates that matches none of DOC_TYPES.
+CUSTOM_DOC_TYPE = "custom"
+TEMPLATE_EXTENSIONS = (".docx",)
 
 JOBS_DIR = Path(tempfile.gettempdir()) / "opcp-archi-doc"
 JOB_TTL_SECONDS = 3600
@@ -103,11 +107,15 @@ PASSWORD_FIELDS = (
 MASK = "********"
 
 SCRIPT_EXTENSIONS = (".json", ".tar.gz", ".tgz")
-AI_EXTENSIONS = (
-    ".json", ".tar.gz", ".tgz", ".txt", ".md", ".yaml", ".yml", ".csv", ".log",
-    ".pdf", ".docx", ".odt",
+ARCHIVE_EXTENSIONS = (".tar.gz", ".tgz")
+# Files read inside a source folder or a .tar.gz archive.
+BUNDLE_EXTENSIONS = (
+    ".json", ".txt", ".md", ".yaml", ".yml", ".csv", ".log", ".pdf", ".docx", ".odt",
 )
+AI_EXTENSIONS = BUNDLE_EXTENSIONS + ARCHIVE_EXTENSIONS
 _TEXT_EXTENSIONS = (".txt", ".md", ".yaml", ".yml", ".csv", ".log")
+MAX_BUNDLE_FILE_BYTES = 2 * 1024 * 1024
+MAX_FOLDER_FILES = 500
 
 _DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
@@ -485,6 +493,44 @@ def get_doc_type(doc_type: Optional[str]) -> DocType:
     return found
 
 
+@dataclass(frozen=True)
+class TemplateInfo:
+    """A Word template of ``./templates`` offered on the page."""
+
+    name: str
+    doc_type: Optional[str]  # id of the matching DOC_TYPES entry, else None
+    size: int
+
+
+def list_templates() -> list[TemplateInfo]:
+    """The Word templates of ``./templates`` (hidden and Office lock files skipped)."""
+    if not TEMPLATES_DIR.is_dir():
+        return []
+    known = {d.template: d.id for d in DOC_TYPES.values()}
+    return [
+        TemplateInfo(p.name, known.get(p.name), p.stat().st_size)
+        for p in sorted(TEMPLATES_DIR.iterdir(), key=lambda p: p.name.lower())
+        if p.is_file()
+        and p.suffix.lower() in TEMPLATE_EXTENSIONS
+        and not p.name.startswith((".", "~$"))
+    ]
+
+
+def resolve_template(name: str) -> DocType:
+    """Return the document type of a template of ``./templates``.
+
+    ``name`` must be one of :func:`list_templates` (never a path). A template
+    matching no entry of :data:`DOC_TYPES` gets a generic ``custom`` type.
+    """
+    match = next((t for t in list_templates() if t.name == name), None)
+    if match is None:
+        raise ArchiDocError(f"Unknown template: '{name}'", code="INVALID_TEMPLATE")
+    if match.doc_type:
+        return DOC_TYPES[match.doc_type]
+    stem = re.sub(r"(?i)[-_ ]?template$", "", Path(name).stem) or "Document-architecture"
+    return DocType(CUSTOM_DOC_TYPE, stem.replace("-", " ").replace("_", " "), name, _safe_stem(stem))
+
+
 # ----------------------------------------------------------------------------
 # AI mode
 # ----------------------------------------------------------------------------
@@ -492,46 +538,90 @@ def _mask_free_text(text: str) -> str:
     return _SECRET_LINE_RE.sub(lambda m: m.group(1) + MASK, text)
 
 
+def _clean_rel_path(path: str) -> str:
+    """Normalise a path inside a folder/archive (used as a label only, never on disk)."""
+    parts = [p for p in re.split(r"[\\/]+", path or "") if p not in ("", ".", "..")]
+    return "/".join(parts)
+
+
+def _bundle_to_text(entries: list[tuple[str, bytes]]) -> str:
+    """Text of the readable files of a source folder or archive (secrets masked).
+
+    Hidden files, unsupported types, empty or too large files are skipped; a
+    file that cannot be read is skipped with a warning.
+    """
+    parts: list[tuple[str, str]] = []
+    for raw_path, raw in entries:
+        path = _clean_rel_path(raw_path)
+        name = path.rsplit("/", 1)[-1]
+        if not path or any(seg.startswith(".") for seg in path.split("/")):
+            continue
+        if not raw or len(raw) > MAX_BUNDLE_FILE_BYTES:
+            continue
+        try:
+            text = _file_to_text(name, _lower_ext(name, BUNDLE_EXTENSIONS), raw)
+        except ArchiDocError:
+            continue
+        except Exception as exc:  # a corrupt PDF/Word file must not fail the whole bundle
+            logger.warning(f"Build Archi Doc: cannot read '{path}': {exc}")
+            continue
+        if text.strip():
+            parts.append((path, text))
+
+    def _rank(path: str) -> int:
+        # params.json and manifest first: they matter most when truncating.
+        name = path.rsplit("/", 1)[-1].lower()
+        return 0 if name in ("params.json", "parameters.json") else 1 if "manifest" in name else 2
+
+    parts.sort(key=lambda p: (_rank(p[0]), p[0]))
+    return "\n\n".join(f"### {path}\n{text}" for path, text in parts)
+
+
 def _tar_to_text(data: bytes) -> str:
     """Read the useful files of a collected result without extracting to disk."""
-    parts: list[str] = []
+    entries: list[tuple[str, bytes]] = []
     try:
         with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tf:
             for member in tf.getmembers():
-                if not member.isfile() or member.size > 2 * 1024 * 1024:
-                    continue
-                name = member.name.rsplit("/", 1)[-1]
-                if not (name.endswith(".json") or name.endswith(".txt")):
+                if not member.isfile() or member.size > MAX_BUNDLE_FILE_BYTES:
                     continue
                 fh = tf.extractfile(member)
-                if fh is None:
-                    continue
-                raw = fh.read()
-                if name == "params.json":
-                    try:
-                        raw = json.dumps(mask_params(_parse_params_json(raw)), indent=2, ensure_ascii=False).encode()
-                    except ArchiDocError:
-                        pass
-                parts.append(f"### {member.name}\n{_mask_free_text(raw.decode('utf-8', errors='replace'))}")
+                if fh is not None:
+                    entries.append((member.name, fh.read()))
     except tarfile.TarError as exc:
         raise ArchiDocError(f"Invalid .tar.gz file: {exc}", code="INVALID_ARCHIVE") from exc
-    # params.json and manifest first: they matter most when truncating.
-    parts.sort(key=lambda p: (0 if "params.json" in p.split("\n", 1)[0] else 1 if "manifest" in p.split("\n", 1)[0] else 2))
-    return "\n\n".join(parts)
+    return _bundle_to_text(entries)
 
 
-def input_to_text(filename: str, data: bytes) -> str:
-    """Return the text sent to the AI for the uploaded file (secrets masked)."""
-    ext = _lower_ext(filename, AI_EXTENSIONS)
-    _check_size(data)
+def folder_to_text(files: list[tuple[str, bytes]]) -> tuple[str, str]:
+    """Return ``(folder name, text)`` for the files of a source folder.
+
+    ``files`` holds ``(relative path, content)`` pairs, the relative path
+    starting with the selected folder name (``webkitRelativePath``).
+    """
+    if not files:
+        raise ArchiDocError("The selected folder is empty", code="EMPTY_FILE")
+    if len(files) > MAX_FOLDER_FILES:
+        raise ArchiDocError(
+            f"The folder has too many files ({len(files)} > {MAX_FOLDER_FILES})", code="TOO_MANY_FILES"
+        )
+    if sum(len(data) for _, data in files) > MAX_UPLOAD_BYTES:
+        raise ArchiDocError(
+            f"The folder exceeds {MAX_UPLOAD_BYTES // (1024 * 1024)} MB", code="FILE_TOO_LARGE"
+        )
+    roots = {_clean_rel_path(path).split("/", 1)[0] for path, _ in files}
+    name = roots.pop() if len(roots) == 1 else "folder"
+    return name, _bundle_to_text(files)
+
+
+def _file_to_text(filename: str, ext: str, data: bytes) -> str:
+    """Text of one (non-archive) input file, secrets masked."""
     if ext == ".json":
         try:
             params = _parse_params_json(data)
             return json.dumps(mask_params(params), indent=2, ensure_ascii=False)
         except ArchiDocError:
             return _mask_free_text(data.decode("utf-8", errors="replace"))
-    if ext in (".tar.gz", ".tgz"):
-        return _tar_to_text(data)
     if ext == ".odt":
         return _mask_free_text(odt_to_text(data))
     if ext == ".pdf":
@@ -539,6 +629,15 @@ def input_to_text(filename: str, data: bytes) -> str:
     if ext == ".docx":
         return _mask_free_text(extract_text(data, _DOCX_MIME))
     return _mask_free_text(data.decode("utf-8", errors="replace"))
+
+
+def input_to_text(filename: str, data: bytes) -> str:
+    """Return the text sent to the AI for the uploaded file (secrets masked)."""
+    ext = _lower_ext(filename, AI_EXTENSIONS)
+    _check_size(data)
+    if ext in ARCHIVE_EXTENSIONS:
+        return _tar_to_text(data)
+    return _file_to_text(filename, ext, data)
 
 
 def build_ai_prompt(
@@ -559,10 +658,12 @@ def build_ai_prompt(
                            "do not add VCF domains, ESXi or NSX.",
         "core_cloudstore_vcf": "OPCP Core with CloudStore (Deployer/tofu) driving a VMware Cloud Foundation (VCF) "
                                "deployment (management and workload domains).",
+        CUSTOM_DOC_TYPE: "the components described by the template itself: do not add components the template "
+                         "does not cover.",
     }[doc_type.id]
     return f"""You are an OVHcloud OPCP solution architect.
 
-Your task: produce an UPDATED version of the architecture document template "{doc_type.label}" below, filled in with the values found in the user's input file "{input_name}".
+Your task: produce an UPDATED version of the architecture document template "{doc_type.label}" below, filled in with the values found in the user's input "{input_name}" (a file, or the files of a folder or archive, each introduced by a "### <path>" line).
 Scope of the document: {scope}
 
 Rules:
@@ -590,9 +691,17 @@ async def build_with_ai(
     instructions: Optional[str],
     user_id: str,
     doc_type: Optional[str] = None,
+    template: Optional[str] = None,
+    folder_files: Optional[list[tuple[str, bytes]]] = None,
 ) -> AIResult:
-    """Update the Word architecture template of ``doc_type`` with the AI provider."""
-    dtype = get_doc_type(doc_type)
+    """Update a Word architecture template with the AI provider.
+
+    The template is ``template`` (a file name of ``./templates``) when given,
+    else the template of ``doc_type``. The input is either one uploaded file
+    (``filename``/``data``, possibly a ``.tar.gz`` archive) or the files of a
+    source folder (``folder_files``: ``(relative path, content)`` pairs).
+    """
+    dtype = resolve_template(template) if template else get_doc_type(doc_type)
     if not is_provider_enabled(db, provider_id):
         raise ProviderDisabledError(provider_id)
     if not dtype.template_path.is_file():
@@ -600,9 +709,13 @@ async def build_with_ai(
             f"Server file missing: templates/{dtype.template}", code="SERVER_FILE_MISSING", status_code=500
         )
 
-    input_text = input_to_text(filename, data)
+    if folder_files is not None:
+        filename, input_text = folder_to_text(folder_files)
+        filename = f"{filename}/"
+    else:
+        input_text = input_to_text(filename, data)
     if not input_text.strip():
-        raise ArchiDocError("No text could be read from the uploaded file", code="EMPTY_FILE")
+        raise ArchiDocError("No text could be read from the uploaded file or folder", code="EMPTY_FILE")
     template_text = docx_to_text(dtype.template_path.read_bytes())
     prompt = build_ai_prompt(template_text, filename, input_text, instructions, dtype)
 
@@ -637,6 +750,9 @@ async def build_with_ai(
     )
 
 
-def build_ai_export_filename(source_name: str, fmt: str, doc_type: Optional[str] = None) -> str:
+def build_ai_export_filename(
+    source_name: str, fmt: str, doc_type: Optional[str] = None, template: Optional[str] = None
+) -> str:
     ext = "docx" if fmt == "docx" else "pdf"
-    return f"{get_doc_type(doc_type).export_stem}__{_safe_stem(source_name)}.{ext}"
+    dtype = resolve_template(template) if template else get_doc_type(doc_type)
+    return f"{dtype.export_stem}__{_safe_stem(source_name.rstrip('/'))}.{ext}"

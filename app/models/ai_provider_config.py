@@ -2,7 +2,7 @@
 
 Backs the ``ai_provider_config`` table which stores, per AI provider, whether
 that provider is offered in the AI Oracle "AI provider" dropdown. One row per
-provider id (``shai``, ``kiro``, ``openai``, ``opcp_companion``).
+provider id (``shai``, ``kiro``, ``claude``, ``openai``, ``opcp_companion``).
 
 Business rules:
 - ``shai`` is always enabled and cannot be turned off (enforced in the service
@@ -19,7 +19,7 @@ from app.database import Base
 
 
 # Canonical provider ids used across the app (frontend, schemas, factory).
-AI_PROVIDER_IDS = ("shai", "kiro", "openai", "opcp_companion")
+AI_PROVIDER_IDS = ("shai", "kiro", "claude", "openai", "opcp_companion")
 
 # Provider that is always enabled and cannot be disabled.
 ALWAYS_ENABLED_PROVIDER = "shai"
@@ -28,6 +28,7 @@ ALWAYS_ENABLED_PROVIDER = "shai"
 DEFAULT_PROVIDER_ENABLED = {
     "shai": True,
     "kiro": False,
+    "claude": False,
     "openai": False,
     "opcp_companion": False,
 }

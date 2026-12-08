@@ -248,7 +248,7 @@ class AnnouncementResponse(BaseModel):
 
 class AIProviderStatus(BaseModel):
     """Enablement status for a single AI Oracle provider."""
-    provider: str = Field(description="Canonical provider id (shai, kiro, openai, opcp_companion)")
+    provider: str = Field(description="Canonical provider id (shai, kiro, claude, openai, opcp_companion)")
     name: str = Field(description="Human-readable provider name")
     enabled: bool = Field(description="Whether the provider is offered in the AI Oracle dropdown")
     always_enabled: bool = Field(
@@ -266,7 +266,7 @@ class AIProviderUpdateItem(BaseModel):
     """Requested enablement change for one provider."""
     provider: str = Field(
         description="Provider id to update",
-        pattern="^(shai|kiro|openai|opcp_companion)$"
+        pattern="^(shai|kiro|claude|openai|opcp_companion)$"
     )
     enabled: bool = Field(description="Desired enabled state")
 

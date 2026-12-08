@@ -41,14 +41,70 @@ export const ARCHI_DOC_TYPES: readonly ArchiDocTypeOption[] = [
 
 export const DEFAULT_ARCHI_DOC_TYPE: ArchiDocType = 'core_cloudstore_vcf';
 
-/** Accepted file extensions (mirrors AI_EXTENSIONS in the backend). */
-export const ARCHI_DOC_EXTENSIONS: readonly string[] = [
-  '.json', '.tar.gz', '.tgz', '.txt', '.md', '.yaml', '.yml', '.csv', '.log', '.pdf', '.docx', '.odt',
+/** Files read inside a source folder (mirrors BUNDLE_EXTENSIONS in the backend). */
+export const ARCHI_DOC_FOLDER_EXTENSIONS: readonly string[] = [
+  '.json', '.txt', '.md', '.yaml', '.yml', '.csv', '.log', '.pdf', '.docx', '.odt',
 ];
+
+/** Accepted single-file extensions (mirrors AI_EXTENSIONS in the backend). */
+export const ARCHI_DOC_EXTENSIONS: readonly string[] = ['.tar.gz', '.tgz', ...ARCHI_DOC_FOLDER_EXTENSIONS];
+
+/** Limits mirroring the backend (MAX_BUNDLE_FILE_BYTES, MAX_UPLOAD_BYTES, MAX_FOLDER_FILES). */
+export const ARCHI_DOC_MAX_FOLDER_FILE_BYTES = 2 * 1024 * 1024;
+export const ARCHI_DOC_MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
+export const ARCHI_DOC_MAX_FOLDER_FILES = 500;
 
 export function isAcceptedArchiDocFile(name: string): boolean {
   const lower = name.toLowerCase();
   return ARCHI_DOC_EXTENSIONS.some((ext) => lower.endsWith(ext));
+}
+
+/** A Word template of the backend `./templates` folder. */
+export interface ArchiDocTemplate {
+  name: string;
+  /** Matching document type, or null for a template matching none. */
+  doc_type: ArchiDocType | null;
+  size: number;
+}
+
+/** The files of a source folder selected with a directory picker. */
+export interface ArchiDocFolder {
+  /** Name of the selected folder. */
+  name: string;
+  /** Files sent to the backend, with their path relative to the folder's parent. */
+  files: { path: string; file: File }[];
+  /** Number of files left out (hidden, unsupported type or too large). */
+  ignored: number;
+  totalSize: number;
+}
+
+export type ArchiDocSource = { kind: 'file'; file: File } | { kind: 'folder'; folder: ArchiDocFolder };
+
+/**
+ * Keep the files of a selected folder that the backend reads: supported type,
+ * not hidden (no path segment starting with '.'), at most 2 MB.
+ */
+export function selectFolderFiles(fileList: ArrayLike<File>): ArchiDocFolder {
+  const all = Array.from(fileList);
+  const files: ArchiDocFolder['files'] = [];
+  for (const file of all) {
+    const path = (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name;
+    const hidden = path.split('/').some((seg) => seg.startsWith('.'));
+    const lower = file.name.toLowerCase();
+    const supported = ARCHI_DOC_FOLDER_EXTENSIONS.some((ext) => lower.endsWith(ext));
+    if (!hidden && supported && file.size > 0 && file.size <= ARCHI_DOC_MAX_FOLDER_FILE_BYTES) {
+      files.push({ path, file });
+    }
+  }
+  const firstPath = all.length
+    ? (all[0] as File & { webkitRelativePath?: string }).webkitRelativePath || all[0].name
+    : '';
+  return {
+    name: firstPath.split('/')[0] || 'folder',
+    files,
+    ignored: all.length - files.length,
+    totalSize: files.reduce((sum, f) => sum + f.file.size, 0),
+  };
 }
 
 export interface AIBuildResponse {
@@ -57,7 +113,8 @@ export interface AIBuildResponse {
   template_name: string;
   ai_provider: string;
   processing_time: number;
-  doc_type: ArchiDocType;
+  /** An ArchiDocType, or 'custom' for a template matching no known type. */
+  doc_type: string;
 }
 
 function saveBlob(blob: Blob, filename: string): void {
@@ -101,17 +158,34 @@ export async function extractArchiDocError(err: unknown): Promise<string | undef
   return detail?.error?.message;
 }
 
+/** File name stem of a template, without the extension and the "-template" suffix. */
+function templateStem(templateName: string): string {
+  return templateName.replace(/\.[^.]+$/, '').replace(/[-_ ]?template$/i, '') || 'Document-architecture';
+}
+
 export const archiDocService = {
+  async listTemplates(): Promise<ArchiDocTemplate[]> {
+    const response = await api.get<{ templates: ArchiDocTemplate[] }>('/archi-doc/templates');
+    return response.data.templates ?? [];
+  },
+
   async buildWithAI(
-    file: File,
+    source: ArchiDocSource,
     provider: AIProviderId,
-    docType: ArchiDocType,
+    templateName: string,
     instructions?: string,
   ): Promise<AIBuildResponse> {
     const form = new FormData();
-    form.append('file', file);
+    if (source.kind === 'file') {
+      form.append('file', source.file);
+    } else {
+      for (const { path, file } of source.folder.files) {
+        form.append('files', file, path);
+        form.append('paths', path);
+      }
+    }
     form.append('ai_provider', provider);
-    form.append('doc_type', docType);
+    form.append('template', templateName);
     if (instructions && instructions.trim()) form.append('instructions', instructions.trim());
     const response = await api.post<AIBuildResponse>('/archi-doc/ai', form);
     return response.data;
@@ -121,20 +195,16 @@ export const archiDocService = {
     content: string,
     sourceName: string,
     format: ArchiDocExportFormat,
-    docType: ArchiDocType = DEFAULT_ARCHI_DOC_TYPE,
+    templateName: string,
   ): Promise<void> {
     const response = await api.post(
       '/archi-doc/export',
-      { content, source_name: sourceName, format, doc_type: docType },
+      { content, source_name: sourceName, format, template_name: templateName },
       { responseType: 'blob' },
     );
     const disposition =
       (response.headers?.['content-disposition'] as string | undefined) ??
       (response.headers?.['Content-Disposition'] as string | undefined);
-    saveBlob(
-      response.data as Blob,
-      filenameFromDisposition(disposition) ??
-        `${ARCHI_DOC_TYPES.find((d) => d.id === docType)?.exportStem ?? 'Document-architecture'}.${format}`,
-    );
+    saveBlob(response.data as Blob, filenameFromDisposition(disposition) ?? `${templateStem(templateName)}.${format}`);
   },
 };

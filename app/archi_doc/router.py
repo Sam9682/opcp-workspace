@@ -2,7 +2,8 @@
 
 - ``POST /api/archi-doc/script``          run build-architecture-document.sh (multipart file)
 - ``GET  /api/archi-doc/script/{job_id}`` download the generated .docx
-- ``POST /api/archi-doc/ai``              update the Word template of the selected document type with AI
+- ``GET  /api/archi-doc/templates``       list the Word templates of ./templates
+- ``POST /api/archi-doc/ai``              update the selected Word template with AI (file, archive or folder)
 - ``POST /api/archi-doc/export``          render the AI result as PDF or Word
 
 All endpoints require an authenticated user.
@@ -46,7 +47,18 @@ class AIBuildResponse(BaseModel):
     template_name: str
     ai_provider: str
     processing_time: float
-    doc_type: DocTypeId
+    # One of DocTypeId, or "custom" for a template matching no known type.
+    doc_type: str
+
+
+class TemplateItem(BaseModel):
+    name: str
+    doc_type: Optional[str] = None
+    size: int
+
+
+class TemplateListResponse(BaseModel):
+    templates: list[TemplateItem]
 
 
 class ExportRequest(BaseModel):
@@ -54,6 +66,7 @@ class ExportRequest(BaseModel):
     source_name: str = Field(default="document")
     format: Literal["pdf", "docx"] = "docx"
     doc_type: DocTypeId = service.DEFAULT_DOC_TYPE
+    template_name: Optional[str] = Field(default=None, max_length=255)
 
 
 def _http_error(exc: Exception) -> HTTPException:
@@ -113,19 +126,61 @@ async def download_script_output(job_id: str, current_user: User = Depends(get_c
     return FileResponse(path, media_type=_DOCX_MEDIA_TYPE, filename=path.name)
 
 
+@router.get("/templates", response_model=TemplateListResponse, summary="List the Word templates of ./templates")
+async def list_templates(current_user: User = Depends(get_current_user)) -> TemplateListResponse:
+    return TemplateListResponse(templates=[TemplateItem(**t.__dict__) for t in service.list_templates()])
+
+
+async def _read_folder(files: list[UploadFile], paths: Optional[list[str]]) -> list[tuple[str, bytes]]:
+    """Read the files of a source folder, keeping their relative paths.
+
+    The relative paths come from ``paths`` (same order as ``files``) because
+    some browsers strip the directories from the multipart file names.
+    """
+    if len(files) > service.MAX_FOLDER_FILES:
+        raise service.ArchiDocError(
+            f"The folder has too many files ({len(files)} > {service.MAX_FOLDER_FILES})", code="TOO_MANY_FILES"
+        )
+    use_paths = paths is not None and len(paths) == len(files)
+    out: list[tuple[str, bytes]] = []
+    total = 0
+    for i, upload in enumerate(files):
+        data = await upload.read(service.MAX_UPLOAD_BYTES + 1)
+        total += len(data)
+        if total > service.MAX_UPLOAD_BYTES:
+            raise service.ArchiDocError(
+                f"The folder exceeds {service.MAX_UPLOAD_BYTES // (1024 * 1024)} MB", code="FILE_TOO_LARGE"
+            )
+        out.append((paths[i] if use_paths else (upload.filename or ""), data))
+    return out
+
+
 @router.post("/ai", response_model=AIBuildResponse, summary="Update the architecture document template with AI")
 async def build_with_ai(
-    file: Annotated[UploadFile, File(description="Input file with the deployment values")],
-    ai_provider: Annotated[Literal["shai", "kiro", "openai", "opcp_companion"], Form()],
+    ai_provider: Annotated[Literal["shai", "kiro", "claude", "openai", "opcp_companion"], Form()],
+    file: Annotated[Optional[UploadFile], File(description="Input file or .tar.gz archive with the deployment values")] = None,
+    files: Annotated[Optional[list[UploadFile]], File(description="Files of a source folder")] = None,
+    paths: Annotated[Optional[list[str]], Form(description="Relative paths of 'files', same order")] = None,
+    template: Annotated[Optional[str], Form(max_length=255, description="Word template file name in ./templates")] = None,
     instructions: Annotated[Optional[str], Form(max_length=5000)] = None,
-    doc_type: Annotated[DocTypeId, Form(description="Type of architecture document (selects the Word template)")] = service.DEFAULT_DOC_TYPE,
+    doc_type: Annotated[DocTypeId, Form(description="Type of architecture document (used when no template is given)")] = service.DEFAULT_DOC_TYPE,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> AIBuildResponse:
     try:
-        data = await _read_upload(file)
+        if (file is None) == (not files):
+            raise service.ArchiDocError(
+                "Send either one file/archive ('file') or the files of a folder ('files')", code="INVALID_SOURCE"
+            )
+        if files:
+            folder_files = await _read_folder(files, paths)
+            filename, data = "", b""
+        else:
+            folder_files = None
+            filename, data = file.filename or "", await _read_upload(file)
         result = await service.build_with_ai(
-            db, file.filename or "", data, ai_provider, instructions, str(current_user.id), doc_type
+            db, filename, data, ai_provider, instructions, str(current_user.id), doc_type,
+            template=template, folder_files=folder_files,
         )
     except Exception as exc:
         raise _http_error(exc)
@@ -139,9 +194,11 @@ async def export_ai_result(request: ExportRequest, current_user: User = Depends(
             body, media_type = render_markdown_docx(request.content), _DOCX_MEDIA_TYPE
         else:
             body, media_type = render_pdf(request.content), "application/pdf"
+        filename = service.build_ai_export_filename(
+            request.source_name, request.format, request.doc_type, request.template_name
+        )
     except Exception as exc:
         raise _http_error(exc)
-    filename = service.build_ai_export_filename(request.source_name, request.format, request.doc_type)
     return Response(
         content=body,
         media_type=media_type,

@@ -57,7 +57,7 @@ export interface LoginLogParams {
   page_size?: number;
 }
 
-export type AIProviderId = 'shai' | 'kiro' | 'openai' | 'opcp_companion';
+export type AIProviderId = 'shai' | 'kiro' | 'claude' | 'openai' | 'opcp_companion';
 
 export interface AIProviderStatus {
   provider: AIProviderId;

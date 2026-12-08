@@ -219,6 +219,12 @@ async def get_available_providers(db: Session = Depends(get_db)):
             "default": False,
         },
         {
+            "id": "claude",
+            "name": "Claude",
+            "description": "IA Anthropic via la CLI claude (mode non interactif -p)",
+            "default": False,
+        },
+        {
             "id": "openai",
             "name": "OpenAI",
             "description": "GPT-4 d'OpenAI",

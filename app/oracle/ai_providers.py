@@ -80,6 +80,7 @@ def get_provider_models() -> Dict[str, str]:
     return {
         "shai": settings.SHAI_MODEL,
         "kiro": "kiro-cli (modèle par défaut du CLI)",
+        "claude": "claude-cli (modèle par défaut du CLI)",
         "openai": settings.OPENAI_MODEL,
         "opcp_companion": (
             f"{settings.LLM_MODEL} (embedding : {settings.EMBEDDING_MODEL})"
@@ -267,6 +268,96 @@ class KiroAIProvider(AIProvider):
 
         except Exception as e:
             logger.error(f"Kiro AI query failed: {str(e)}")
+            raise
+
+
+class ClaudeAIProvider(AIProvider):
+    """Claude Code CLI AI Provider - runs ``claude -p`` (non-interactive print mode).
+
+    The prompt is sent on stdin rather than as an argument so that large
+    prompts (e.g. the architecture document generator) do not hit the OS
+    command-line length limit.
+    """
+
+    async def query(
+        self,
+        question: str,
+        context: Optional[str] = None,
+        temperature: float = 0.7,
+        max_tokens: int = 2000
+    ) -> Dict[str, Any]:
+        """Query Claude via the ``claude`` CLI"""
+        start_time = time.time()
+
+        try:
+            prompt = question
+            if context:
+                prompt = f"Contexte: {context}\n\nQuestion: {question}"
+
+            import os
+            env = os.environ.copy()
+            # Usual install locations of the Claude Code CLI (native installer / npm).
+            claude_paths = [
+                "/root/.local/bin",
+                "/home/ubuntu/.local/bin",
+                os.path.expanduser("~/.local/bin"),
+                "/usr/local/bin",
+            ]
+            env['PATH'] = ':'.join(claude_paths + [env.get('PATH', '')])
+
+            _log_genai_request(
+                "claude", "claude-cli", "local subprocess", question, len(prompt),
+                temperature, max_tokens, extra=f"has_context={bool(context)}",
+            )
+
+            try:
+                process = await asyncio.create_subprocess_exec(
+                    'claude', '-p', '--output-format', 'text',
+                    stdin=asyncio.subprocess.PIPE,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                    env=env
+                )
+            except FileNotFoundError:
+                raise Exception("Claude CLI n'est pas installé (commande 'claude' introuvable). Veuillez l'installer ou utiliser un autre fournisseur d'IA.")
+
+            try:
+                stdout, stderr = await asyncio.wait_for(
+                    process.communicate(input=prompt.encode()), timeout=3600.0
+                )
+            except asyncio.TimeoutError:
+                process.kill()
+                logger.error("Claude CLI timeout after 3600 seconds")
+                raise Exception("Claude CLI timeout - la requête a pris trop de temps")
+
+            output = stdout.decode().strip()
+            error_output = stderr.decode().strip() if stderr else ""
+
+            if process.returncode != 0:
+                error_msg = error_output or output or "Unknown error"
+                logger.error(f"Claude CLI error: {error_msg}")
+                if "login" in error_msg.lower() or "api key" in error_msg.lower() or "authenticat" in error_msg.lower():
+                    raise Exception("Claude CLI nécessite une authentification (lancez 'claude' puis /login, ou définissez ANTHROPIC_API_KEY).")
+                raise Exception(f"Claude CLI a échoué: {error_msg}")
+
+            answer = strip_ansi_codes(output)
+            if not answer:
+                raise Exception("Claude CLI n'a pas retourné de réponse")
+
+            processing_time = time.time() - start_time
+            tokens_used = len(answer.split())  # Approximation
+            _log_genai_response("claude", "claude-cli", processing_time, answer, tokens_used)
+
+            return {
+                "answer": answer,
+                "processing_time": processing_time,
+                "tokens_used": tokens_used,
+                "provider": "claude",
+                "model": "claude-cli",
+            }
+
+        except Exception as e:
+            logger.error(f"Claude AI query failed: {str(e)}")
             raise
 
 
@@ -794,6 +885,7 @@ def get_ai_provider(provider_name: str) -> AIProvider:
     """Factory function to get AI provider instance"""
     providers = {
         "kiro": KiroAIProvider,
+        "claude": ClaudeAIProvider,
         "shai": ShaiAIProvider,
         "openai": OpenAIProvider,
         "opcp_companion": OpcpCompanionProvider
